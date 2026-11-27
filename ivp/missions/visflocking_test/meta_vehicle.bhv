@@ -5,7 +5,7 @@
 
 initialize   DEPLOY = false
 initialize   RETURN = false
-	
+
 //----------------------------------------------
 // Pureley vision-based flocking behavior from Mezey et. al.
 
@@ -112,7 +112,7 @@ Behavior = BHV_VisFlocking
 //  name      = ac_
 //  //pwt       = 100
 //  condition = DEPLOY = true
-//  
+//
 //  // 1. DYNAMIC SPAWNING (Crucial)
 //  updates   = COLLISION_CONTACT
 //  templating   = spawn
@@ -194,13 +194,26 @@ Behavior = BHV_WindManeuverability
   pwt = 100
   condition = DEPLOY = true
 
-  //polar_plot = $(POLAR_PLOT)
+  // No-go zone: every course within nogo_angle degrees of the direction
+  // the wind is coming from is vetoed with a flat low utility, and every
+  // course outside it gets a flat high one. The behavior proposes no
+  // course of its own, so when the target course is unsailable the helm
+  // settles on whichever edge of the zone is nearest it -- i.e. it beats.
+  nogo_angle = 45
 
-  // No-go handling/tack stability
-  nogo_speed_frac = 0.15
-  nogo_penalty = -1000
-  hysteresis_deg = 30
-  hysteresis_bonus = 10
+  // Tack hysteresis. Courses on the committed side of the wind get
+  // tack_bonus extra utility at the zone edge, tapering to nothing
+  // hyst_span degrees further off the wind. With comparable priority
+  // weights the target course has to swing about 1.8*tack_bonus degrees
+  // past dead upwind before the helm prefers the other tack.
+  // Keep hyst_span >= 4*tack_bonus or the taper pulls the boat onto the
+  // no-go edge instead of letting it steer where it was asked to.
+  tack_bonus = 10
+  hyst_span = 90
+
+  // How long the helm must want the other side before the latch follows.
+  // Only there to absorb noise; the dead band above does the real work.
+  tack_hold_time = 3
 }
 
 
@@ -219,11 +232,11 @@ Behavior = BHV_Waypoint
   endflag   = RETURN = false
   endflag   = DEPLOY = false
   endflag   = MISSION = complete
-	
+
   speed = 2.0
   capture_radius = 2.0
   slip_radius = 8.0
-  
+
   // MACRO FOR RETURN POSITION
   points = $(RETURN_POS)
 }

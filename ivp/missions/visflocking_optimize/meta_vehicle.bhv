@@ -238,29 +238,34 @@ Behavior = BHV_VisFlocking
 
 //----------------------------------------------
 // Wind Maneuverability behavior
-//
-// Disabled for the Supp. Fig. 3 reproduction. The mission's polar plot is
-// isotropic (launch.sh: 0,100: 90,100: 180,100), so getPolarUtility is
-// constant and the only structure left in this behavior's IvP function is
-// hysteresis_bonus -- i.e. a pure "hold your current heading" vote, at the
-// same pwt as BHV_VisFlocking, fighting every turn the model commands.
-// Nothing in the paper's model corresponds to it. Re-enable only for
-// sailing scenarios, not for paper reproductions.
-//
-//Behavior = BHV_WindManeuverability
-//{
-//  name = wind_maneuverability
-//  pwt = 100
-//  condition = DEPLOY = true
-//
-//  //polar_plot = $(POLAR_PLOT)
-//
-//  // No-go handling/tack stability
-//  nogo_speed_frac = 0.15
-//  nogo_penalty = -1000
-//  hysteresis_deg = 30
-//  hysteresis_bonus = 10
-//}
+
+Behavior = BHV_WindManeuverability
+{
+  name = wind_maneuverability
+  pwt = 100
+  condition = DEPLOY = true
+
+  // No-go zone: every course within nogo_angle degrees of the direction
+  // the wind is coming from is vetoed with a flat low utility, and every
+  // course outside it gets a flat high one. The behavior proposes no
+  // course of its own, so when the target course is unsailable the helm
+  // settles on whichever edge of the zone is nearest it -- i.e. it beats.
+  nogo_angle = 45
+
+  // Tack hysteresis. Courses on the committed side of the wind get
+  // tack_bonus extra utility at the zone edge, tapering to nothing
+  // hyst_span degrees further off the wind. With comparable priority
+  // weights the target course has to swing about 1.8*tack_bonus degrees
+  // past dead upwind before the helm prefers the other tack.
+  // Keep hyst_span >= 4*tack_bonus or the taper pulls the boat onto the
+  // no-go edge instead of letting it steer where it was asked to.
+  tack_bonus = 10
+  hyst_span = 90
+
+  // How long the helm must want the other side before the latch follows.
+  // Only there to absorb noise; the dead band above does the real work.
+  tack_hold_time = 3
+}
 
 
 

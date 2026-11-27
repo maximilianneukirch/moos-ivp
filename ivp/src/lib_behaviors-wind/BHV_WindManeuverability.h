@@ -2,7 +2,6 @@
 #define BHV_WIND_MANEUVER_HEADER
 
 #include <string>
-#include <map>
 #include "IvPBehavior.h"
 
 class BHV_WindManeuverability : public IvPBehavior {
@@ -21,30 +20,43 @@ public:
   IvPFunction* onRunState();
 
 protected:
-  bool         parsePolarPlot(std::string str);
-  double       interpSpeedFraction(double rel_wind);
-  double       getPolarUtility(double rel_wind);
+  int          observedSide();
+  void         updateCommitSide(double curr_time);
+  void         clearCommitment();
 
 private:
-  // State variables
-  double       m_app_wind_dir;
+  // Configuration: where the wind and own heading are read from
+  std::string  m_wind_var;
+  std::string  m_heading_var;
+  double       m_wind_stale_thresh;
+
+  // Configuration: the no-go zone, as a half-width in degrees either
+  // side of the direction the wind is coming FROM.
+  double       m_nogo_angle;
+  double       m_nogo_util;
+  double       m_max_util;
+
+  // Configuration: tack hysteresis. Courses on the committed side get a
+  // bonus of m_tack_bonus at the zone edge, tapering linearly to zero
+  // m_hyst_span degrees further off the wind. The latch may only flip
+  // after the helm has wanted the new side for m_tack_hold_time seconds.
+  double       m_tack_bonus;
+  double       m_hyst_span;
+  double       m_tack_hold_time;
+
+  // State: latest wind and heading
+  double       m_wind_dir;
   bool         m_wind_valid;
   double       m_current_hdg;
   bool         m_hdg_valid;
 
-  // Polar plot mapping (Relative Wind Angle -> Speed)
-  std::map<double, double> m_polar_map;
-  double       m_max_polar_speed;
-  bool         m_polar_valid;
-  std::string  m_last_polar_plot;
-
-  // No-go configuration
-  double       m_nogo_speed_frac;  // speed/max speed threshold for no-go
-  double       m_nogo_penalty;     // strongly negative utility for no-go headings
-
-  // Hysteresis to avoid tack thrashing (only outside no-go)
-  double       m_hysteresis_deg;
-  double       m_hysteresis_bonus;
+  // State: the tack latch. Sides are +1 (course clockwise of the wind
+  // direction, i.e. port tack) and -1 (starboard tack); 0 means unset.
+  int          m_commit_side;
+  int          m_pending_side;
+  double       m_pending_utc;
+  double       m_last_utc;
+  unsigned int m_tack_count;
 };
 
 //--------------------------------------------------------
