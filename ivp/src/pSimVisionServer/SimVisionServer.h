@@ -69,6 +69,16 @@ private:
 
     std::string m_real_boat_prefix;
 
+    // Grid contract. fov/resolution are the single definition of the bin grid
+    // every consumer has to agree on (uVPFMerger's two inputs, BHV_VisFlocking's
+    // Phi reconstruction, and the camera bridge's resampling target). Publishing
+    // them removes the "same numbers hand-copied into three files" failure mode:
+    // change `resolution` here and the camera VPF follows automatically.
+    std::string m_grid_var;          // default VPF_GRID
+    std::string m_grid_str;          // built once in OnStartUp()
+    double      m_grid_post_utc;     // last post, for the 0.5 Hz throttle
+    void postGrid();
+
     // When non-empty, only synthesise the VPF for this observer (ownship on a
     // real boat). On a Pi this avoids re-computing every contact as an
     // observer (~N x wasted work). Empty (default) computes for all observers.

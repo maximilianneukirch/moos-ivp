@@ -35,6 +35,27 @@ SimVisionServer::SimVisionServer()
     m_fov_cone_transparency = 0.5; // 0=opaque .. 1=invisible
     m_real_boat_prefix = "real";
     m_only_vname = "";  // empty = synthesise every observer (default)
+
+    m_grid_var = "VPF_GRID";
+    m_grid_post_utc = 0.0;
+}
+
+//---------------------------------------------------------
+// Procedure: postGrid()
+//   Publish the bin-grid contract: everything a consumer needs to rebuild the
+//   exact Phi grid this app rasterises onto (see Iterate()'s degrees_per_bin
+//   and VisionModel::compute()). `wrap` is the full-circle flag -- it selects
+//   fov/n versus fov/(n-1) bin spacing and cannot be inferred downstream from
+//   the array alone, so it has to cross the wire.
+void SimVisionServer::postGrid()
+{
+    // Empty until OnStartUp() has read the config. OnConnectToServer() can fire
+    // first, and posting the constructor's defaults would be a lie; Iterate()'s
+    // throttled post covers that case a moment later.
+    if(m_grid_var.empty() || m_grid_str.empty())
+        return;
+    m_Comms.Notify(m_grid_var, m_grid_str);
+    m_grid_post_utc = MOOSTime();
 }
 
 //---------------------------------------------------------
@@ -80,8 +101,17 @@ bool SimVisionServer::OnStartUp()
             else if(param == "only_vname") {
                 m_only_vname = value.c_str();
             }
+            else if(param == "grid_var") {
+                m_grid_var = value.c_str();
+            }
         }
     }
+
+    // Build the grid string once -- fov/resolution never change at runtime.
+    m_grid_str = "fov=" + doubleToStringX(m_fov, 4)
+               + ",bins=" + intToString(m_resolution)
+               + ",wrap=" + string((m_fov >= 359.9) ? "true" : "false")
+               + ",src=pSimVisionServer";
 
     RegisterVariables();
     return true;
@@ -92,6 +122,9 @@ bool SimVisionServer::OnStartUp()
 bool SimVisionServer::OnConnectToServer()
 {
     RegisterVariables();
+    // Post the grid immediately so a bridge that is already waiting on it does
+    // not sit idle for the throttle interval below.
+    postGrid();
     return true;
 }
 
@@ -153,7 +186,13 @@ bool SimVisionServer::Iterate()
 {
     double degrees_per_bin = m_fov / (double)m_resolution;
     double current_time = MOOSTime();
-    
+
+    // Re-post the grid contract at ~0.5 Hz. The string is constant, so posting
+    // it every Iterate (AppTick 12) would be pure noise in the DB and the log;
+    // 0.5 Hz still lets a late-starting subscriber pick it up within 2 s.
+    if(current_time - m_grid_post_utc >= 2.0)
+        postGrid();
+
     // OUTER LOOP; loop observer's positions
     std::map<std::string, ContactState>::iterator obs_it;
     for(obs_it = m_contacts.begin(); obs_it != m_contacts.end(); obs_it++){

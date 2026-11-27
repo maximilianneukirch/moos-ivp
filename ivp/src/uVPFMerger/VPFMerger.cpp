@@ -11,10 +11,12 @@ VPFMerger::VPFMerger() {
     m_vpf_real_var = "VPF_REAL";
     m_vpf_sim_var  = "VPF_SIM";
     m_vpf_out_var  = "VPF";
-    m_merge_mode   = "binary"; 
-    
-    m_real_updated = false;
-    m_sim_updated  = false;
+    m_merge_mode   = "binary";
+    m_status_var   = "VPF_MERGE_STATUS";
+    m_real_timeout = 2.0;
+
+    m_real_time     = 0.0;
+    m_last_warn_utc = 0.0;
 }
 
 //---------------------------------------------------------
@@ -38,6 +40,10 @@ bool VPFMerger::OnStartUp() {
                 m_vpf_out_var = value;
             } else if(param == "merge_mode") {
                 m_merge_mode = tolower(value);
+            } else if(param == "status_var") {
+                m_status_var = value;
+            } else if(param == "real_timeout") {
+                m_real_timeout = atof(value.c_str());
             }
         }
     }
@@ -94,10 +100,11 @@ bool VPFMerger::OnNewMail(MOOSMSG_LIST &NewMail) {
 
         if(key == m_vpf_real_var && msg.IsString()) {
             m_latest_real_vpf = stringToVPF(msg.GetString());
-            m_real_updated = true;
+            // Receipt time, not msg.GetTime(): the real VPF is written by a
+            // Python client whose clock we do not control.
+            m_real_time = MOOSTime();
         } else if(key == m_vpf_sim_var && msg.IsString()) {
             m_latest_sim_vpf = stringToVPF(msg.GetString());
-            m_sim_updated = true;
         }
     }
     return true;
@@ -107,41 +114,64 @@ bool VPFMerger::OnNewMail(MOOSMSG_LIST &NewMail) {
 // Procedure: Iterate()
 bool VPFMerger::Iterate() {
 
-    if(m_latest_real_vpf.empty() || m_latest_sim_vpf.empty()) {
+    // The sim VPF is the backbone: pSimVisionServer runs onboard at helm rate
+    // and is always present, so without it there is nothing to publish.
+    if(m_latest_sim_vpf.empty())
         return true;
+
+    double now = MOOSTime();
+    size_t n   = m_latest_sim_vpf.size();
+
+    // Decide whether the real (camera) VPF can be used this tick. Each failure
+    // is distinguishable in the status variable, because they need different
+    // fixes: absent = bridge not running, stale = BLE link or camera dead,
+    // mismatch = the two producers disagree about the bin grid.
+    string mode;
+    if(m_latest_real_vpf.empty())
+        mode = "sim_only_absent";
+    else if(m_latest_real_vpf.size() != n)
+        mode = "sim_only_mismatch";
+    else if((m_real_timeout > 0) && ((now - m_real_time) > m_real_timeout))
+        mode = "sim_only_stale";
+    else
+        mode = "merged";
+
+    if(mode == "sim_only_mismatch" && (now - m_last_warn_utc > 5.0)) {
+        cout << "uVPFMerger WARNING: " << m_vpf_real_var << " has "
+             << m_latest_real_vpf.size() << " bins but " << m_vpf_sim_var
+             << " has " << n << " -- publishing sim only." << endl;
+        m_last_warn_utc = now;
     }
 
-    // At least one must have been updated
-    if(!m_real_updated && !m_sim_updated) {
-        return true;
-    }
-
-    // resolution mismatches
-    if(m_latest_real_vpf.size() != m_latest_sim_vpf.size()) {
-        cout << "uVPFMerger WARNING: Real and Sim VPF resolutions do not match!" << endl;
-        m_real_updated = false;
-        m_sim_updated = false;
-        return true;
-    }
-
-    size_t n = m_latest_real_vpf.size();
-    std::vector<int> merged_vpf(n, 0);
-
+    // Always publish. Gating on "something changed" used to mean that a single
+    // bad frame (or a camera that stopped posting) left VPF frozen at its last
+    // value while the helm kept steering on it; degrading to sim-only is the
+    // safe failure, silence is not.
+    std::vector<int> out(n, 0);
     for(size_t i = 0; i < n; i++) {
+        int sim  = m_latest_sim_vpf[i];
+        int real = (mode == "merged") ? m_latest_real_vpf[i] : 0;
+
         if(m_merge_mode == "density") {
             // Density VPF (entries also > 1): Add both bins
-            merged_vpf[i] = m_latest_real_vpf[i] + m_latest_sim_vpf[i];
+            out[i] = real + sim;
         } else {
             // Binary VPF (original)
-            merged_vpf[i] = (m_latest_real_vpf[i] > 0 || m_latest_sim_vpf[i] > 0) ? 1 : 0;
+            out[i] = (real > 0 || sim > 0) ? 1 : 0;
         }
     }
 
-    m_Comms.Notify(m_vpf_out_var, vpfToString(merged_vpf));
-    cout << "uVPFMerger OUTPUT: " << vpfToString(merged_vpf) << endl;
+    m_Comms.Notify(m_vpf_out_var, vpfToString(out));
 
-    m_real_updated = false;
-    m_sim_updated = false;
+    if(!m_status_var.empty()) {
+        string status = "mode=" + mode
+                      + ",bins=" + uintToString((unsigned int)n)
+                      + ",real_bins=" + uintToString((unsigned int)m_latest_real_vpf.size())
+                      + ",merge_mode=" + m_merge_mode;
+        if(m_real_time > 0)
+            status += ",real_age=" + doubleToStringX(now - m_real_time, 2);
+        m_Comms.Notify(m_status_var, status);
+    }
 
     return true;
 }
@@ -158,8 +188,17 @@ bool VPFMerger::Iterate() {
 //  vpf_sim_var  = VPF_SIM // E.g., The incoming pSimVisionServer feed
 //
 //  // The final MOOS variable to publish (The helm expects 'VPF*')
-//  vpf_out_var  = VPF          
+//  vpf_out_var  = VPF
 //
-//  // Set to 'binary' or 'density'
+//  // Set to 'binary' or 'density'. Note BHV_VisFlocking re-binarizes its
+//  // input (VisionModel.cpp), so 'density' only affects other consumers.
 //  merge_mode   = density
+//
+//  // Seconds. A real VPF older than this is ignored and the sim VPF is
+//  // published alone, so a dead camera link degrades instead of latching
+//  // its last blob forever. <= 0 disables the check.
+//  real_timeout = 2.0
+//
+//  // key=value status line: mode, bins, real_bins, real_age. "" disables.
+//  status_var   = VPF_MERGE_STATUS
 //}

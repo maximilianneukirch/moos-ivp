@@ -25,14 +25,16 @@ private:
     std::string m_vpf_real_var;
     std::string m_vpf_sim_var;
     std::string m_vpf_out_var;
-    std::string m_merge_mode; // "binary" or "density"
+    std::string m_merge_mode;   // "binary" or "density"
+    std::string m_status_var;   // key=value status line; "" disables
+    double      m_real_timeout; // s; a real VPF older than this is ignored. <=0 disables
 
     // State variables
     std::vector<int> m_latest_real_vpf;
     std::vector<int> m_latest_sim_vpf;
-    
-    bool m_real_updated;
-    bool m_sim_updated;
+
+    double m_real_time;      // MOOSTime() of the last real VPF receipt, 0 = never
+    double m_last_warn_utc;  // rate-limit for the mismatch warning
 };
 
 #endif
