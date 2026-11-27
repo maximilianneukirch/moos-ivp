@@ -39,3 +39,6 @@ mis
 ivp/missions/visflocking_optimize/debug_moos.txt
 /ivp/missions/visflocking_optimize/Test*
 Run*/
+*.tif
+*.info
+*.bak
